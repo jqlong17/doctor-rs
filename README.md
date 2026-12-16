@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/banner.jpg" alt="doctor-rs — AI-Native Cross-Platform Network & System Diagnostic CLI" width="100%" />
+</p>
+
 # doctor-rs
 
 <p align="center">
