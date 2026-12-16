@@ -163,6 +163,11 @@ pub fn parse_wg_dump(stdout: &str, own_ips: &BTreeSet<String>) -> Vec<Discovered
         if cols.len() >= 9 {
             let iface = cols[0];
             let allowed_ips = cols[4];
+            let latest_handshake = cols[5].trim();
+            // Skip standby/unused WireGuard peers that have never completed a handshake
+            if latest_handshake == "0" || latest_handshake.is_empty() {
+                continue;
+            }
             for cidr in allowed_ips.split(',') {
                 let cidr = cidr.trim();
                 if let Some(ip) = infer_peer_ip_from_route(cidr, own_ips) {
@@ -517,5 +522,19 @@ Host node-b
         assert_eq!(hosts[0].port, Some(2222));
         assert_eq!(hosts[1].alias, "node-b");
         assert_eq!(hosts[1].port, None);
+    }
+
+    #[test]
+    fn test_parse_wg_dump_skips_inactive_peers() {
+        let dump = concat!(
+            "wg0\tpriv\tpub\t51820\toff\n",
+            "wg0\tpeerA\t(none)\t1.2.3.4:51820\t10.66.0.0/24\t1797445000\t100\t200\t25\n",
+            "wg-home\tpeerB\t(none)\t(none)\t10.77.0.2/32\t0\t0\t0\toff\n"
+        );
+        let own = BTreeSet::from(["10.66.0.2".to_string(), "10.77.0.1".to_string()]);
+        let peers = parse_wg_dump(dump, &own);
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].interface, "wg0");
+        assert_eq!(peers[0].ip, "10.66.0.1");
     }
 }
