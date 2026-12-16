@@ -30,7 +30,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Auto-discover host network topology (interfaces, tunnels, gateway, local proxies, ~/.ssh/config peers, LAN neighbors)
+    /// Auto-discover host network topology (interfaces, VPN peers, gateway, local proxies, ~/.ssh/config peers, LAN neighbors)
     Discover {
         /// Output structured JSON (ideal for host AI agents to inspect environment)
         #[arg(long)]
@@ -39,6 +39,14 @@ enum Commands {
 
     /// Scan Linux/macOS system & network pitfalls (Wi-Fi powersave, lid sleep, iwlwifi, battery, journald)
     Doctor {
+        /// Automatically apply safe remediations for detected pitfalls (Linux)
+        #[arg(long)]
+        fix: bool,
+
+        /// Preview remediation commands without executing them (use with --fix)
+        #[arg(long)]
+        dry_run: bool,
+
         /// Output structured JSON (ideal for AI agents)
         #[arg(long)]
         json: bool,
@@ -46,6 +54,10 @@ enum Commands {
 
     /// Continuous black-box watcher with bounded log size and automatic outage attribution
     Watch {
+        /// Auto-discover gateway, VPN peers, and local proxy (zero-config mode)
+        #[arg(long)]
+        auto: bool,
+
         /// Probe interval in seconds
         #[arg(long, default_value_t = 60)]
         interval: u64,
@@ -89,7 +101,7 @@ enum Commands {
         #[arg(long = "peer")]
         peers: Vec<String>,
 
-        /// Automatically include discovered gateway & ~/.ssh/config peers
+        /// Automatically include discovered gateway, VPN peers, & ~/.ssh/config peers
         #[arg(long)]
         auto: bool,
 
@@ -104,7 +116,7 @@ enum Commands {
         #[arg(long, default_value = "mesh.toml")]
         path: PathBuf,
 
-        /// Auto-populate peers from local gateway & ~/.ssh/config discovery
+        /// Auto-populate peers from local gateway, VPN peers & ~/.ssh/config discovery
         #[arg(long)]
         auto: bool,
     },
@@ -118,11 +130,12 @@ fn main() -> Result<()> {
             let report = run_discover();
             print_discover_report(&report, json);
         }
-        Commands::Doctor { json } => {
-            let report = run_doctor();
+        Commands::Doctor { fix, dry_run, json } => {
+            let report = run_doctor(fix, dry_run);
             print_doctor_report(&report, json);
         }
         Commands::Watch {
+            auto,
             interval,
             max_log_mb,
             gateway,
@@ -138,6 +151,7 @@ fn main() -> Result<()> {
                 gateway,
                 peers,
                 proxy,
+                auto,
                 log_file,
                 once,
                 json,

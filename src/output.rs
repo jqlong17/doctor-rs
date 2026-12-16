@@ -57,6 +57,18 @@ pub fn print_doctor_report(report: &DoctorReport, as_json: bool) {
         report.summary.skip,
         report.summary.total
     );
+
+    if !report.fix_results.is_empty() {
+        println!("\n{BOLD}{CYAN}Auto-Fix Results:{RESET}");
+        for f in &report.fix_results {
+            let tag = if f.applied {
+                format!("{GREEN}[FIXED]{RESET}")
+            } else {
+                format!("{YELLOW}[INFO ]{RESET}")
+            };
+            println!("  {} {} — {}", tag, f.check_id, f.message);
+        }
+    }
 }
 
 pub fn print_watch_event(ev: &WatchEvent, as_json: bool) {
@@ -174,6 +186,15 @@ pub fn print_discover_report(report: &DiscoverReport, as_json: bool) {
             String::new()
         };
         println!("  - {}{} : {}", iface.name, tag, iface.ips.join(", "));
+    }
+
+    println!("{BOLD}VPN Peers ({}):{RESET}", report.vpn_peers.len());
+    if report.vpn_peers.is_empty() {
+        println!("  {DIM}(none detected){RESET}");
+    } else {
+        for vp in &report.vpn_peers {
+            println!("  - {} [{}] via {} -> {}", vp.name, vp.kind, vp.interface, vp.ip);
+        }
     }
 
     println!("{BOLD}Local Proxies ({}):{RESET}", report.local_proxies.len());

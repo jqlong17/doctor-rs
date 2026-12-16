@@ -1,9 +1,45 @@
 use chrono::Local;
 
-use crate::model::{CheckItem, DoctorReport, DoctorSummary, Severity};
+use crate::model::{CheckItem, DoctorReport, DoctorSummary, FixActionResult, Severity};
 use crate::util::{detect_default_gateway, get_hostname, ping_host, read_trimmed, run_cmd};
 
-pub fn run_doctor() -> DoctorReport {
+pub fn run_doctor(apply_fix: bool, dry_run: bool) -> DoctorReport {
+    let initial_checks = collect_checks();
+    let mut fix_results = Vec::new();
+
+    if apply_fix && cfg!(target_os = "linux") {
+        fix_results = apply_safe_linux_fixes(&initial_checks, dry_run);
+    }
+
+    // Re-scan after applying fixes so the report reflects the live post-fix state
+    let checks = if apply_fix && !dry_run && !fix_results.is_empty() {
+        collect_checks()
+    } else {
+        initial_checks
+    };
+
+    let summary = DoctorSummary {
+        total: checks.len(),
+        ok: checks.iter().filter(|c| c.severity == Severity::Ok).count(),
+        warn: checks.iter().filter(|c| c.severity == Severity::Warn).count(),
+        fail: checks.iter().filter(|c| c.severity == Severity::Fail).count(),
+        skip: checks.iter().filter(|c| c.severity == Severity::Skip).count(),
+    };
+
+    DoctorReport {
+        tool: "doctor-rs".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        timestamp: Local::now().format("%Y-%m-%d %H:%M:%S %z").to_string(),
+        hostname: get_hostname(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        summary,
+        checks,
+        fix_results,
+    }
+}
+
+fn collect_checks() -> Vec<CheckItem> {
     let mut checks = Vec::new();
 
     // Cross-platform network baseline
@@ -26,24 +62,100 @@ pub fn run_doctor() -> DoctorReport {
         checks.push(check_macos_wireguard());
     }
 
-    let summary = DoctorSummary {
-        total: checks.len(),
-        ok: checks.iter().filter(|c| c.severity == Severity::Ok).count(),
-        warn: checks.iter().filter(|c| c.severity == Severity::Warn).count(),
-        fail: checks.iter().filter(|c| c.severity == Severity::Fail).count(),
-        skip: checks.iter().filter(|c| c.severity == Severity::Skip).count(),
+    checks
+}
+
+fn run_privileged_shell(cmd: &str, dry_run: bool) -> (bool, String) {
+    if dry_run {
+        return (false, "dry-run (not executed)".to_string());
+    }
+    // Try direct bash first if already root, otherwise try passwordless sudo -n
+    let is_root = run_cmd("id", &["-u"])
+        .map(|r| r.stdout.trim() == "0")
+        .unwrap_or(false);
+
+    let res = if is_root {
+        run_cmd("bash", &["-c", cmd])
+    } else {
+        run_cmd("sudo", &["-n", "bash", "-c", cmd])
     };
 
-    DoctorReport {
-        tool: "doctor-rs".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        timestamp: Local::now().format("%Y-%m-%d %H:%M:%S %z").to_string(),
-        hostname: get_hostname(),
-        os: std::env::consts::OS.to_string(),
-        arch: std::env::consts::ARCH.to_string(),
-        summary,
-        checks,
+    match res {
+        Some(r) if r.success => (true, "applied successfully".to_string()),
+        Some(r) => {
+            let err = if r.stderr.is_empty() {
+                "command failed".to_string()
+            } else {
+                r.stderr
+            };
+            (false, format!("failed (try running with sudo): {}", err))
+        }
+        None => (false, "failed to invoke shell".to_string()),
     }
+}
+
+fn apply_safe_linux_fixes(checks: &[CheckItem], dry_run: bool) -> Vec<FixActionResult> {
+    let mut results = Vec::new();
+
+    for check in checks {
+        if check.severity != Severity::Fail && check.severity != Severity::Warn {
+            continue;
+        }
+
+        match check.id.as_str() {
+            "linux.wifi_powersave" => {
+                if let Some(iface) = find_wifi_iface_linux() {
+                    let cmd = format!(
+                        "iw dev {} set power_save off && mkdir -p /etc/NetworkManager/conf.d && printf '[connection]\\nwifi.powersave = 2\\n' > /etc/NetworkManager/conf.d/default-wifi-powersave-on.conf",
+                        iface
+                    );
+                    let (applied, message) = run_privileged_shell(&cmd, dry_run);
+                    results.push(FixActionResult {
+                        check_id: check.id.clone(),
+                        command: cmd,
+                        applied,
+                        message,
+                    });
+                }
+            }
+            "linux.sleep_targets" => {
+                let cmd = "systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target".to_string();
+                let (applied, message) = run_privileged_shell(&cmd, dry_run);
+                results.push(FixActionResult {
+                    check_id: check.id.clone(),
+                    command: cmd,
+                    applied,
+                    message,
+                });
+            }
+            "linux.journald_cap" => {
+                let cmd = "mkdir -p /etc/systemd/journald.conf.d && printf '[Journal]\\nStorage=persistent\\nSystemMaxUse=100M\\n' > /etc/systemd/journald.conf.d/99-size-limit.conf && systemctl restart systemd-journald && journalctl --vacuum-size=100M".to_string();
+                let (applied, message) = run_privileged_shell(&cmd, dry_run);
+                results.push(FixActionResult {
+                    check_id: check.id.clone(),
+                    command: cmd,
+                    applied,
+                    message,
+                });
+            }
+            "linux.iwlwifi_params" => {
+                let cmd = "printf 'options iwlwifi power_save=0 bt_coex_active=0\\noptions iwlmvm power_scheme=1\\n' > /etc/modprobe.d/99-iwlwifi-stable.conf".to_string();
+                let (applied, mut message) = run_privileged_shell(&cmd, dry_run);
+                if applied {
+                    message.push_str(" (reboot required to activate new driver parameters)");
+                }
+                results.push(FixActionResult {
+                    check_id: check.id.clone(),
+                    command: cmd,
+                    applied,
+                    message,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    results
 }
 
 fn check_default_gateway() -> CheckItem {

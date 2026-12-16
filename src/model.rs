@@ -32,6 +32,14 @@ pub struct DoctorSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FixActionResult {
+    pub check_id: String,
+    pub command: String,
+    pub applied: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DoctorReport {
     pub tool: String,
     pub version: String,
@@ -41,6 +49,8 @@ pub struct DoctorReport {
     pub arch: String,
     pub summary: DoctorSummary,
     pub checks: Vec<CheckItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fix_results: Vec<FixActionResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +142,14 @@ pub struct DiscoveredProxy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredVpnPeer {
+    pub kind: String,
+    pub interface: String,
+    pub name: String,
+    pub ip: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoverReport {
     pub tool: String,
     pub version: String,
@@ -143,6 +161,7 @@ pub struct DiscoverReport {
     pub default_gateway: Option<String>,
     pub interfaces: Vec<DiscoveredInterface>,
     pub vpn_tunnels: Vec<String>,
+    pub vpn_peers: Vec<DiscoveredVpnPeer>,
     pub lan_neighbors: Vec<String>,
     pub ssh_hosts: Vec<DiscoveredSshHost>,
     pub local_proxies: Vec<DiscoveredProxy>,

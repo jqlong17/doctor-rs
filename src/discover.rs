@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use chrono::Local;
 
 use crate::model::{
-    DiscoverReport, DiscoveredInterface, DiscoveredProxy, DiscoveredSshHost, MeshPeerConfig,
+    DiscoverReport, DiscoveredInterface, DiscoveredProxy, DiscoveredSshHost, DiscoveredVpnPeer,
+    MeshPeerConfig,
 };
 use crate::util::{check_tcp, detect_default_gateway, get_hostname, run_cmd};
 
@@ -16,6 +17,7 @@ pub fn run_discover() -> DiscoverReport {
         .filter(|i| i.is_tunnel)
         .map(|i| format!("{} ({})", i.name, i.ips.join(", ")))
         .collect();
+    let vpn_peers = discover_vpn_peers(&interfaces);
     let lan_neighbors = discover_lan_neighbors(12);
     let ssh_hosts = discover_ssh_config_hosts();
     let local_proxies = discover_local_proxies();
@@ -30,6 +32,7 @@ pub fn run_discover() -> DiscoverReport {
         default_gateway: gateway,
         interfaces,
         vpn_tunnels,
+        vpn_peers,
         lan_neighbors,
         ssh_hosts,
         local_proxies,
@@ -51,6 +54,17 @@ pub fn peers_from_discovery(report: &DiscoverReport) -> Vec<MeshPeerConfig> {
         });
     }
 
+    for vp in &report.vpn_peers {
+        if seen_hosts.insert(vp.ip.clone()) {
+            peers.push(MeshPeerConfig {
+                name: vp.name.clone(),
+                host: vp.ip.clone(),
+                tcp_port: None,
+                role: Some(format!("{}-peer", vp.kind)),
+            });
+        }
+    }
+
     for ssh in &report.ssh_hosts {
         let host = ssh.hostname.clone().unwrap_or_else(|| ssh.alias.clone());
         if seen_hosts.insert(host.clone()) {
@@ -63,6 +77,179 @@ pub fn peers_from_discovery(report: &DiscoverReport) -> Vec<MeshPeerConfig> {
         }
     }
 
+    peers
+}
+
+/// Normalize a discovered proxy endpoint to `host:port` for TCP probing.
+pub fn extract_proxy_host_port(endpoint: &str) -> Option<String> {
+    let stripped = endpoint
+        .strip_prefix("http://")
+        .or_else(|| endpoint.strip_prefix("https://"))
+        .or_else(|| endpoint.strip_prefix("socks5://"))
+        .or_else(|| endpoint.strip_prefix("socks5h://"))
+        .unwrap_or(endpoint);
+    let host_port = stripped.split('/').next().unwrap_or(stripped).trim();
+    if host_port.contains(':') {
+        Some(host_port.to_string())
+    } else {
+        None
+    }
+}
+
+fn discover_vpn_peers(interfaces: &[DiscoveredInterface]) -> Vec<DiscoveredVpnPeer> {
+    let mut peers = Vec::new();
+    let mut seen = BTreeSet::new();
+    let own_ips: BTreeSet<String> = interfaces
+        .iter()
+        .flat_map(|i| i.ips.iter().cloned())
+        .collect();
+
+    // 1. WireGuard peers (via `wg show all dump` or `sudo -n wg show all dump`, fallback to `ip route` on Linux)
+    let wg_dump = run_cmd("wg", &["show", "all", "dump"])
+        .filter(|r| r.success && !r.stdout.is_empty())
+        .or_else(|| {
+            run_cmd("sudo", &["-n", "wg", "show", "all", "dump"])
+                .filter(|r| r.success && !r.stdout.is_empty())
+        });
+
+    if let Some(res) = wg_dump {
+        for peer in parse_wg_dump(&res.stdout, &own_ips) {
+            if seen.insert(peer.ip.clone()) {
+                peers.push(peer);
+            }
+        }
+    } else if cfg!(target_os = "linux") {
+        // Fallback without root: inspect routes on wg* interfaces
+        for iface in interfaces.iter().filter(|i| i.name.starts_with("wg")) {
+            if let Some(res) = run_cmd("ip", &["-4", "route", "show", "dev", &iface.name]) {
+                for line in res.stdout.lines() {
+                    if let Some(dest) = line.split_whitespace().next() {
+                        if let Some(ip) = infer_peer_ip_from_route(dest, &own_ips) {
+                            if seen.insert(ip.clone()) {
+                                peers.push(DiscoveredVpnPeer {
+                                    kind: "wireguard".into(),
+                                    interface: iface.name.clone(),
+                                    name: format!("{}-peer", iface.name),
+                                    ip,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Tailscale peers (if tailscale CLI is installed & running)
+    if let Some(res) = run_cmd("tailscale", &["status", "--json"]) {
+        if res.success && !res.stdout.is_empty() {
+            for peer in parse_tailscale_status_json(&res.stdout, &own_ips) {
+                if seen.insert(peer.ip.clone()) {
+                    peers.push(peer);
+                }
+            }
+        }
+    }
+
+    peers
+}
+
+pub fn parse_wg_dump(stdout: &str, own_ips: &BTreeSet<String>) -> Vec<DiscoveredVpnPeer> {
+    let mut peers = Vec::new();
+    for line in stdout.lines() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        // Peer lines in `wg show all dump` have 9 columns:
+        // iface, pubkey, psk, endpoint, allowed-ips, latest-handshake, rx, tx, keepalive
+        if cols.len() >= 9 {
+            let iface = cols[0];
+            let allowed_ips = cols[4];
+            for cidr in allowed_ips.split(',') {
+                let cidr = cidr.trim();
+                if let Some(ip) = infer_peer_ip_from_route(cidr, own_ips) {
+                    peers.push(DiscoveredVpnPeer {
+                        kind: "wireguard".into(),
+                        interface: iface.to_string(),
+                        name: format!("{}-peer", iface),
+                        ip,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    peers
+}
+
+fn infer_peer_ip_from_route(cidr: &str, own_ips: &BTreeSet<String>) -> Option<String> {
+    if cidr == "0.0.0.0/0" || cidr == "::/0" || cidr.contains(':') {
+        return None;
+    }
+    if let Some((net, prefix)) = cidr.split_once('/') {
+        if prefix == "32" {
+            if !own_ips.contains(net) {
+                return Some(net.to_string());
+            }
+        } else if prefix == "24" {
+            // Typical WireGuard /24 subnet: hub is usually .1
+            let mut octets: Vec<&str> = net.split('.').collect();
+            if octets.len() == 4 {
+                octets[3] = "1";
+                let candidate = octets.join(".");
+                if !own_ips.contains(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    } else if !cidr.contains('/') && !own_ips.contains(cidr) {
+        return Some(cidr.to_string());
+    }
+    None
+}
+
+fn parse_tailscale_status_json(
+    stdout: &str,
+    own_ips: &BTreeSet<String>,
+) -> Vec<DiscoveredVpnPeer> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(stdout) else {
+        return Vec::new();
+    };
+    let Some(peer_map) = val.get("Peer").and_then(|p| p.as_object()) else {
+        return Vec::new();
+    };
+
+    let mut peers = Vec::new();
+    for (_key, info) in peer_map {
+        let online = info
+            .get("Online")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !online {
+            continue;
+        }
+        let name = info
+            .get("HostName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("tailscale-peer")
+            .to_string();
+        if let Some(ip) = info
+            .get("TailscaleIPs")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|v| v.as_str())
+        {
+            if !own_ips.contains(ip) {
+                peers.push(DiscoveredVpnPeer {
+                    kind: "tailscale".into(),
+                    interface: "tailscale0".into(),
+                    name,
+                    ip: ip.to_string(),
+                });
+                if peers.len() >= 8 {
+                    break;
+                }
+            }
+        }
+    }
     peers
 }
 

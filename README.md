@@ -21,10 +21,10 @@
 
 | Subcommand | Description |
 | --- | --- |
-| `doctor-rs discover [--json]` | Auto-discovers host network topology: active interfaces, VPN/tunnel interfaces (`wg*`/`utun*`/`tailscale*`), default gateway, local proxy ports/env, LAN neighbors, and `~/.ssh/config` peers (hostnames & ports only, never reads keys). |
-| `doctor-rs doctor [--json]` | Scans Linux/macOS system & network pitfalls: systemd sleep targets, lid-close policy, Wi-Fi `power_save`, Intel `iwlwifi` stability params, infinite autoconnect, battery health, WireGuard forwarding, `journald` disk cap, and 24h kernel Wi-Fi crashes. |
-| `doctor-rs mesh [--auto] [--json]` | Multi-device connectivity check (ICMP latency + TCP port reachability). With no arguments (or `--auto`), automatically probes discovered gateway and SSH peers. |
-| `doctor-rs watch [OPTIONS]` | Lightweight black-box watcher with strict `--max-log-mb` (default `100`) rolling cap and automatic kernel/NetworkManager outage attribution clues. |
+| `doctor-rs discover [--json]` | Auto-discovers host network topology: active interfaces, VPN tunnels & peers (WireGuard / Tailscale), default gateway, local proxies, LAN neighbors, and `~/.ssh/config` peers. |
+| `doctor-rs doctor [--fix] [--dry-run] [--json]` | Scans Linux/macOS system & network pitfalls and optionally applies safe idempotent remediations (`--fix`, previewable via `--dry-run`). |
+| `doctor-rs mesh [--auto] [--json]` | Multi-device connectivity check (ICMP latency + TCP port reachability). With no arguments (or `--auto`), automatically probes discovered gateway, VPN peers, and SSH peers. |
+| `doctor-rs watch [--auto] [OPTIONS]` | Lightweight black-box watcher with strict `--max-log-mb` (default `100`) rolling cap and automatic outage attribution clues. Pass `--auto` for zero-config watching. |
 | `doctor-rs init-config [--auto]` | Generates `mesh.toml` (pass `--auto` to populate directly from `discover`). |
 
 ---
@@ -45,15 +45,17 @@ doctor-rs discover
 doctor-rs discover --json
 ```
 
-### 2. Scan System & Network Pitfalls (`doctor`)
+### 2. Scan & Auto-Fix System Pitfalls (`doctor`)
 ```bash
 doctor-rs doctor
+doctor-rs doctor --fix --dry-run   # preview safe fixes
+doctor-rs doctor --fix             # apply safe fixes & re-scan
 doctor-rs doctor --json
 ```
 
 ### 3. Probe Multi-Device Connectivity (`mesh`)
 ```bash
-# Zero-config: auto-discovers gateway & ~/.ssh/config peers
+# Zero-config: auto-discovers gateway, WireGuard/Tailscale peers & ~/.ssh/config peers
 doctor-rs mesh
 
 # Or generate an editable config from local discovery
@@ -61,10 +63,11 @@ doctor-rs init-config --auto --path ~/.config/doctor-rs/mesh.toml
 doctor-rs mesh --config ~/.config/doctor-rs/mesh.toml
 ```
 
-### 4. Start Black-Box Watcher (`watch`)
+### 4. Start Zero-Config Black-Box Watcher (`watch`)
 ```bash
-# Continuous 24/7 watcher (checks every 60s, strictly capped at 100MB)
+# Auto-discovers gateway, VPN peers, and local proxy; strictly capped at 100MB
 doctor-rs watch \
+  --auto \
   --interval 60 \
   --max-log-mb 100 \
   --log-file ~/logs/doctor-watch.jsonl

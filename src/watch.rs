@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use chrono::Local;
 
+use crate::discover::{extract_proxy_host_port, run_discover};
 use crate::model::{Severity, TargetProbe, WatchEvent};
 use crate::output::print_watch_event;
 use crate::util::{check_tcp, detect_default_gateway, ping_host, run_cmd};
@@ -17,12 +18,30 @@ pub struct WatchOptions {
     pub gateway: Option<String>,
     pub peers: Vec<String>,
     pub proxy: Option<String>,
+    pub auto: bool,
     pub log_file: PathBuf,
     pub once: bool,
     pub json: bool,
 }
 
-pub fn run_watch(opts: WatchOptions) -> Result<()> {
+pub fn run_watch(mut opts: WatchOptions) -> Result<()> {
+    if opts.auto {
+        let discovered = run_discover();
+        if opts.gateway.is_none() {
+            opts.gateway = discovered.default_gateway.clone();
+        }
+        if opts.peers.is_empty() {
+            for vp in &discovered.vpn_peers {
+                opts.peers.push(format!("{}={}", vp.name, vp.ip));
+            }
+        }
+        if opts.proxy.is_none() {
+            if let Some(p) = discovered.local_proxies.first() {
+                opts.proxy = extract_proxy_host_port(&p.endpoint);
+            }
+        }
+    }
+
     if let Some(parent) = opts.log_file.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
