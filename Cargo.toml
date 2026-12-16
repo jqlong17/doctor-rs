@@ -1,0 +1,27 @@
+[package]
+name = "doctor-rs"
+version = "0.1.0"
+edition = "2024"
+description = "AI-native Linux/macOS home server network & system pitfall diagnostic CLI with black-box attribution logging"
+license = "MIT"
+repository = "https://github.com/jqlong17/doctor-rs"
+keywords = ["cli", "network", "diagnostics", "homelab", "linux"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "doctor-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
