@@ -60,6 +60,9 @@ fn collect_checks() -> Vec<CheckItem> {
         checks.push(check_macos_power_sleep());
         checks.push(check_macos_battery());
         checks.push(check_macos_wireguard());
+    } else if cfg!(target_os = "windows") {
+        checks.push(check_windows_power_plan());
+        checks.push(check_windows_vpn_tunnels());
     }
 
     checks
@@ -796,6 +799,70 @@ fn check_macos_wireguard() -> CheckItem {
     } else {
         CheckItem {
             id: "macos.vpn".into(),
+            category: "network".into(),
+            title: "Active VPN / Tunnel Interfaces".into(),
+            severity: Severity::Skip,
+            summary: "No active VPN/tunnel interface detected".into(),
+            evidence: None,
+            fix_hint: None,
+        }
+    }
+}
+
+// ==================== Windows Checks ====================
+
+fn check_windows_power_plan() -> CheckItem {
+    let Some(res) = run_cmd("powercfg", &["/getactivescheme"]) else {
+        return CheckItem {
+            id: "windows.power_plan".into(),
+            category: "power".into(),
+            title: "Windows Active Power Plan".into(),
+            severity: Severity::Skip,
+            summary: "powercfg unavailable".into(),
+            evidence: None,
+            fix_hint: None,
+        };
+    };
+
+    let lower = res.stdout.to_ascii_lowercase();
+    if lower.contains("power saver") || lower.contains("节能") {
+        CheckItem {
+            id: "windows.power_plan".into(),
+            category: "power".into(),
+            title: "Windows Active Power Plan".into(),
+            severity: Severity::Warn,
+            summary: "Power Saver plan is active (may throttle NIC or trigger sleep)".into(),
+            evidence: Some(res.stdout),
+            fix_hint: Some("Switch to Balanced or High Performance plan via `powercfg /setactive SCHEME_MIN`.".into()),
+        }
+    } else {
+        CheckItem {
+            id: "windows.power_plan".into(),
+            category: "power".into(),
+            title: "Windows Active Power Plan".into(),
+            severity: Severity::Ok,
+            summary: format!("Active scheme: {}", res.stdout),
+            evidence: None,
+            fix_hint: None,
+        }
+    }
+}
+
+fn check_windows_vpn_tunnels() -> CheckItem {
+    let report = crate::discover::run_discover();
+    if !report.vpn_tunnels.is_empty() {
+        CheckItem {
+            id: "windows.vpn".into(),
+            category: "network".into(),
+            title: "Active VPN / Tunnel Interfaces".into(),
+            severity: Severity::Ok,
+            summary: format!("Detected {} active tunnel interface(s)", report.vpn_tunnels.len()),
+            evidence: Some(report.vpn_tunnels.join("; ")),
+            fix_hint: None,
+        }
+    } else {
+        CheckItem {
+            id: "windows.vpn".into(),
             category: "network".into(),
             title: "Active VPN / Tunnel Interfaces".into(),
             severity: Severity::Skip,

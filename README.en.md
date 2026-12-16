@@ -4,10 +4,11 @@
   <a href="./README.md">简体中文</a> | <strong>English</strong>
 </p>
 
-> **Zero-assumption, AI-native Linux & macOS network / system pitfall diagnostic CLI with automatic topology discovery and bounded black-box attribution logging.**
+> **Zero-assumption, AI-native cross-platform (Linux / macOS / Windows) network & system pitfall diagnostic CLI with automatic topology discovery and bounded black-box attribution logging.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Made%20with-Rust-orange.svg)](https://www.rust-lang.org/)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-brightgreen.svg)](https://github.com/jqlong17/doctor-rs/releases)
 
 ---
 
@@ -25,7 +26,7 @@
 | Subcommand | Description |
 | --- | --- |
 | `doctor-rs discover [--json]` | Auto-discovers host network topology: active interfaces, VPN tunnels & active peers (WireGuard / Tailscale, skipping inactive standby peers), default gateway, local proxies, LAN neighbors, and `~/.ssh/config` peers (hostnames & ports only, never reads keys). |
-| `doctor-rs doctor [--fix] [--dry-run] [--json]` | Scans Linux/macOS system & network pitfalls and optionally applies safe idempotent remediations (`--fix`, previewable via `--dry-run`). |
+| `doctor-rs doctor [--fix] [--dry-run] [--json]` | Scans Linux/macOS/Windows system & network pitfalls and optionally applies safe idempotent remediations (`--fix`, previewable via `--dry-run`). |
 | `doctor-rs mesh [--auto] [--json]` | Multi-device connectivity check (ICMP latency + TCP port reachability). With no arguments (or `--auto`), automatically probes discovered gateway, active VPN peers, and SSH peers. |
 | `doctor-rs watch [--auto] [OPTIONS]` | Lightweight black-box watcher with strict `--max-log-mb` (default `100`) rolling cap and automatic outage attribution clues. Pass `--auto` for zero-config watching. |
 | `doctor-rs init-config [--auto]` | Generates `mesh.toml` (pass `--auto` to populate directly from `discover`). |
@@ -35,7 +36,7 @@
 ## Quick Start
 
 ### Download Prebuilt Binary
-Download the latest single binary (~1 MB, zero dependencies) for Linux x86_64 or macOS ARM64 from [Releases](https://github.com/jqlong17/doctor-rs/releases).
+Download the latest single binary (~1 MB, zero dependencies) for **Linux x86_64**, **macOS ARM64**, or **Windows x86_64 (`.exe`)** from [Releases](https://github.com/jqlong17/doctor-rs/releases).
 
 ### Build from Source
 ```bash

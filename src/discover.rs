@@ -259,12 +259,18 @@ fn parse_tailscale_status_json(
 }
 
 fn is_tunnel_name(name: &str) -> bool {
-    name.starts_with("wg")
-        || name.starts_with("utun")
-        || name.starts_with("tun")
-        || name.starts_with("tailscale")
-        || name.starts_with("zt")
-        || name.starts_with("ppp")
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("wg")
+        || lower.starts_with("utun")
+        || lower.starts_with("tun")
+        || lower.starts_with("tailscale")
+        || lower.starts_with("zt")
+        || lower.starts_with("ppp")
+        || lower.contains("wireguard")
+        || lower.contains("tailscale")
+        || lower.contains("wintun")
+        || lower.contains("vpn")
+        || lower.contains("tap")
 }
 
 fn discover_interfaces() -> Vec<DiscoveredInterface> {
@@ -272,9 +278,67 @@ fn discover_interfaces() -> Vec<DiscoveredInterface> {
         discover_interfaces_linux()
     } else if cfg!(target_os = "macos") {
         discover_interfaces_macos()
+    } else if cfg!(target_os = "windows") {
+        discover_interfaces_windows()
     } else {
         Vec::new()
     }
+}
+
+fn discover_interfaces_windows() -> Vec<DiscoveredInterface> {
+    let Some(res) = run_cmd("ipconfig", &[]) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    let mut current_name: Option<String> = None;
+    let mut current_ips: Vec<String> = Vec::new();
+
+    for line in res.stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') && !line.starts_with('\t') && trimmed.ends_with(':') {
+            if let Some(name) = current_name.take() {
+                if !current_ips.is_empty() {
+                    result.push(DiscoveredInterface {
+                        is_tunnel: is_tunnel_name(&name),
+                        name,
+                        ips: std::mem::take(&mut current_ips),
+                    });
+                }
+            }
+            current_name = Some(trimmed.trim_end_matches(':').to_string());
+        } else if trimmed.contains("IPv4") || trimmed.contains("IPv6") {
+            if let Some((_, val)) = trimmed.rsplit_once(':') {
+                let ip = val
+                    .trim()
+                    .trim_end_matches("(Preferred)")
+                    .trim_end_matches("(首选)")
+                    .trim();
+                let clean = ip.split('%').next().unwrap_or(ip);
+                if !clean.is_empty()
+                    && !clean.starts_with("127.")
+                    && !clean.starts_with("fe80:")
+                    && clean != "::1"
+                {
+                    current_ips.push(clean.to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(name) = current_name {
+        if !current_ips.is_empty() {
+            result.push(DiscoveredInterface {
+                is_tunnel: is_tunnel_name(&name),
+                name,
+                ips: current_ips,
+            });
+        }
+    }
+
+    result
 }
 
 fn discover_interfaces_linux() -> Vec<DiscoveredInterface> {
@@ -394,13 +458,31 @@ fn discover_lan_neighbors(limit: usize) -> Vec<String> {
                 }
             }
         }
+    } else if cfg!(target_os = "windows") {
+        if let Some(res) = run_cmd("arp", &["-a"]) {
+            for line in res.stdout.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 3 {
+                    let ip = parts[0];
+                    if ip.chars().all(|c| c.is_ascii_digit() || c == '.')
+                        && ip.split('.').count() == 4
+                        && !ip.starts_with("224.")
+                        && !ip.starts_with("239.")
+                        && !ip.ends_with(".255")
+                    {
+                        ips.insert(ip.to_string());
+                    }
+                }
+            }
+        }
     }
     ips.into_iter().take(limit).collect()
 }
 
-/// Safely parse ~/.ssh/config for non-secret host aliases, hostnames, and ports.
+/// Safely parse ~/.ssh/config (or %USERPROFILE%\.ssh\config on Windows) for non-secret host aliases, hostnames, and ports.
 pub fn discover_ssh_config_hosts() -> Vec<DiscoveredSshHost> {
-    let Some(home) = std::env::var_os("HOME") else {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let Some(home) = home else {
         return Vec::new();
     };
     let path = PathBuf::from(home).join(".ssh").join("config");
