@@ -1,3 +1,4 @@
+mod discover;
 mod doctor;
 mod mesh;
 mod model;
@@ -10,16 +11,17 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+use crate::discover::run_discover;
 use crate::doctor::run_doctor;
 use crate::mesh::{run_mesh, write_sample_config};
-use crate::output::{print_doctor_report, print_mesh_report};
+use crate::output::{print_discover_report, print_doctor_report, print_mesh_report};
 use crate::watch::{WatchOptions, run_watch};
 
 #[derive(Parser)]
 #[command(
     name = "doctor-rs",
     version,
-    about = "AI-native Linux/macOS home server network & system pitfall diagnostic CLI"
+    about = "Zero-assumption, AI-native network & system pitfall diagnostic CLI"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -28,6 +30,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Auto-discover host network topology (interfaces, tunnels, gateway, local proxies, ~/.ssh/config peers, LAN neighbors)
+    Discover {
+        /// Output structured JSON (ideal for host AI agents to inspect environment)
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Scan Linux/macOS system & network pitfalls (Wi-Fi powersave, lid sleep, iwlwifi, battery, journald)
     Doctor {
         /// Output structured JSON (ideal for AI agents)
@@ -49,7 +58,7 @@ enum Commands {
         #[arg(long)]
         gateway: Option<String>,
 
-        /// Extra peer(s) to ping, e.g. --peer wg=10.66.0.1 --peer dns=223.5.5.5
+        /// Extra peer(s) to ping, e.g. --peer hub=10.0.0.1
         #[arg(long = "peer")]
         peers: Vec<String>,
 
@@ -70,26 +79,34 @@ enum Commands {
         json: bool,
     },
 
-    /// Diagnose connectivity across multiple devices (LAN / WireGuard / Cloud)
+    /// Diagnose connectivity across multiple devices (auto-discovers peers if none provided)
     Mesh {
         /// Path to mesh.toml configuration file
         #[arg(long)]
         config: Option<PathBuf>,
 
-        /// Ad-hoc peer(s), e.g. --peer aliyun=10.66.0.1:22 --peer thinkpad=10.66.0.2:22
+        /// Ad-hoc peer(s), e.g. --peer server=10.0.0.2:22
         #[arg(long = "peer")]
         peers: Vec<String>,
+
+        /// Automatically include discovered gateway & ~/.ssh/config peers
+        #[arg(long)]
+        auto: bool,
 
         /// Output structured JSON
         #[arg(long)]
         json: bool,
     },
 
-    /// Generate a sample mesh.toml configuration file
+    /// Generate a mesh.toml configuration file (use --auto to populate from local discovery)
     InitConfig {
         /// Target path for the generated config
         #[arg(long, default_value = "mesh.toml")]
         path: PathBuf,
+
+        /// Auto-populate peers from local gateway & ~/.ssh/config discovery
+        #[arg(long)]
+        auto: bool,
     },
 }
 
@@ -97,6 +114,10 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Discover { json } => {
+            let report = run_discover();
+            print_discover_report(&report, json);
+        }
         Commands::Doctor { json } => {
             let report = run_doctor();
             print_doctor_report(&report, json);
@@ -125,14 +146,15 @@ fn main() -> Result<()> {
         Commands::Mesh {
             config,
             peers,
+            auto,
             json,
         } => {
-            let report = run_mesh(config.as_deref(), &peers)?;
+            let report = run_mesh(config.as_deref(), &peers, auto)?;
             print_mesh_report(&report, json);
         }
-        Commands::InitConfig { path } => {
-            write_sample_config(&path)?;
-            println!("Generated sample mesh config at: {}", path.display());
+        Commands::InitConfig { path, auto } => {
+            write_sample_config(&path, auto)?;
+            println!("Generated mesh config at: {}", path.display());
         }
     }
 

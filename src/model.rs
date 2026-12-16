@@ -107,3 +107,43 @@ pub struct MeshReport {
     pub reachable: usize,
     pub results: Vec<MeshPeerResult>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredInterface {
+    pub name: String,
+    pub ips: Vec<String>,
+    pub is_tunnel: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredSshHost {
+    pub alias: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredProxy {
+    pub source: String,
+    pub endpoint: String,
+    pub reachable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverReport {
+    pub tool: String,
+    pub version: String,
+    pub timestamp: String,
+    pub hostname: String,
+    pub os: String,
+    pub arch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_gateway: Option<String>,
+    pub interfaces: Vec<DiscoveredInterface>,
+    pub vpn_tunnels: Vec<String>,
+    pub lan_neighbors: Vec<String>,
+    pub ssh_hosts: Vec<DiscoveredSshHost>,
+    pub local_proxies: Vec<DiscoveredProxy>,
+}

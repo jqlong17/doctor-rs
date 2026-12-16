@@ -1,23 +1,19 @@
 # doctor-rs
 
-> **AI-native Linux & macOS home-server network / system pitfall diagnostic CLI with black-box attribution logging.**  
-> 专为家庭服务器（HomeLab / 旧笔记本改造 Linux 宿主机 / AI Agent 宿主机）打造的 Rust 单文件诊断与守夜工具。
+> **Zero-assumption, AI-native Linux & macOS network / system pitfall diagnostic CLI with automatic topology discovery and bounded black-box attribution logging.**  
+> 专为开发者与宿主 AI（Antigravity / Claude Code / Codex）打造的零预设 Rust 单文件网络与系统暗坑诊断 CLI。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Made%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
 ---
 
-## Why `doctor-rs`?
+## Core Philosophy
 
-Turning an old laptop (e.g., ThinkPad X1 Carbon) into a 24/7 Linux home server or AI agent host comes with hidden desktop-OS pitfalls:
-- **Lid-close & idle suspend** silently putting your server to sleep overnight;
-- **Wi-Fi power-save & driver bugs** (e.g., Intel `iwlwifi` `Device error - SW reset`) dropping connections hours later;
-- **Degraded laptop batteries** risking instant shutdown if AC power loosens;
-- **Multi-node WireGuard / Docker / Proxy conflicts** breaking cross-host reachability;
-- **No outage black-box**: waking up to an offline machine without knowing *when* or *why* it dropped.
-
-`doctor-rs` compiles to a **single zero-dependency binary (~2 MB)** with **built-in 100 MB bounded JSONL logging** and native **`--json` output**, making it effortless for both humans and AI agents (Antigravity, Claude Code, Codex) to diagnose and fix issues automatically.
+1. **Zero Hardcoded Assumptions**: `doctor-rs` never assumes your cloud vendor, subnet, or device list. Start with `doctor-rs discover` to automatically sniff your interfaces, VPN tunnels, default gateway, local proxies, LAN neighbors, and `~/.ssh/config` peers.
+2. **Real-World Server Pitfall Rules**: Turns hard-won Linux/macOS server pitfalls (Wi-Fi power-save disconnects, Intel `iwlwifi` firmware resets, lid-close sleep, degraded laptop batteries, journald bloat) into repeatable checks with actionable fix hints.
+3. **Attribution-First Black-Box Logging**: Built-in rolling JSONL log (`--max-log-mb 100`) that captures recent kernel / NetworkManager error clues at the exact moment an outage happens.
+4. **AI-Native by Default**: Every command supports `--json` so a host AI agent can discover your environment, audit pitfalls, diagnose multi-host connectivity, and remediate issues autonomously.
 
 ---
 
@@ -25,16 +21,17 @@ Turning an old laptop (e.g., ThinkPad X1 Carbon) into a 24/7 Linux home server o
 
 | Subcommand | Description |
 | --- | --- |
+| `doctor-rs discover [--json]` | Auto-discovers host network topology: active interfaces, VPN/tunnel interfaces (`wg*`/`utun*`/`tailscale*`), default gateway, local proxy ports/env, LAN neighbors, and `~/.ssh/config` peers (hostnames & ports only, never reads keys). |
 | `doctor-rs doctor [--json]` | Scans Linux/macOS system & network pitfalls: systemd sleep targets, lid-close policy, Wi-Fi `power_save`, Intel `iwlwifi` stability params, infinite autoconnect, battery health, WireGuard forwarding, `journald` disk cap, and 24h kernel Wi-Fi crashes. |
-| `doctor-rs watch [OPTIONS]` | Lightweight black-box watcher. Probes gateway, WireGuard/LAN peers, and local proxy. Automatically captures recent `dmesg`/`NetworkManager` error clues on outages for root-cause attribution, and enforces a strict `--max-log-mb` (default `100`) rolling cap. |
-| `doctor-rs mesh [OPTIONS]` | Multi-device connectivity check (ICMP latency + TCP port reachability) across your laptop, cloud hub, and home server. |
-| `doctor-rs init-config` | Generates a starter `mesh.toml` configuration file. |
+| `doctor-rs mesh [--auto] [--json]` | Multi-device connectivity check (ICMP latency + TCP port reachability). With no arguments (or `--auto`), automatically probes discovered gateway and SSH peers. |
+| `doctor-rs watch [OPTIONS]` | Lightweight black-box watcher with strict `--max-log-mb` (default `100`) rolling cap and automatic kernel/NetworkManager outage attribution clues. |
+| `doctor-rs init-config [--auto]` | Generates `mesh.toml` (pass `--auto` to populate directly from `discover`). |
 
 ---
 
 ## Quick Start
 
-### Build from Source
+### Build from Source (~800 KB single binary)
 ```bash
 git clone https://github.com/jqlong17/doctor-rs.git
 cd doctor-rs
@@ -42,65 +39,51 @@ cargo build --release
 ./target/release/doctor-rs --help
 ```
 
-### 1. Run System & Network Pitfall Scan (`doctor`)
+### 1. Auto-Discover Host Environment (`discover`)
 ```bash
-# Human-readable colored report
-doctor-rs doctor
+doctor-rs discover
+doctor-rs discover --json
+```
 
-# Structured JSON report for AI agents
+### 2. Scan System & Network Pitfalls (`doctor`)
+```bash
+doctor-rs doctor
 doctor-rs doctor --json
 ```
 
-### 2. Run Multi-Device Connectivity Check (`mesh`)
+### 3. Probe Multi-Device Connectivity (`mesh`)
 ```bash
-# Ad-hoc peers
-doctor-rs mesh \
-  --peer router=192.168.1.1 \
-  --peer cloud-hub=10.66.0.1:22 \
-  --peer home-server=10.66.0.2:22
+# Zero-config: auto-discovers gateway & ~/.ssh/config peers
+doctor-rs mesh
 
-# Or generate and use mesh.toml
-doctor-rs init-config --path ~/.config/doctor-rs/mesh.toml
+# Or generate an editable config from local discovery
+doctor-rs init-config --auto --path ~/.config/doctor-rs/mesh.toml
 doctor-rs mesh --config ~/.config/doctor-rs/mesh.toml
 ```
 
-### 3. Start Black-Box Watcher (`watch`)
+### 4. Start Black-Box Watcher (`watch`)
 ```bash
-# Single probe test
-doctor-rs watch \
-  --once \
-  --peer wg=10.66.0.1 \
-  --proxy 127.0.0.1:7897 \
-  --log-file ~/logs/doctor-watch.jsonl
-
 # Continuous 24/7 watcher (checks every 60s, strictly capped at 100MB)
 doctor-rs watch \
   --interval 60 \
   --max-log-mb 100 \
-  --peer wg=10.66.0.1 \
-  --proxy 127.0.0.1:7897 \
   --log-file ~/logs/doctor-watch.jsonl
 ```
 
 ---
 
-## AI-Native Design
+## Recommended AI Agent Workflow
 
-Every subcommand supports `--json`:
-- `doctor-rs doctor --json` returns structured `checks[]` with `id`, `severity` (`OK`/`WARN`/`FAIL`/`SKIP`), `evidence`, and `fix_hint`.
-- `doctor-rs watch` writes one JSON object per line (`.jsonl`), including `attribution_clues` captured from kernel/NetworkManager logs at the exact moment a drop occurs.
+```bash
+# Step 1: Let the host AI discover the machine's real network world
+doctor-rs discover --json
 
-AI coding/ops agents can invoke `doctor-rs` directly to audit a host, inspect overnight outage logs, and apply targeted fixes without scraping messy terminal tables.
+# Step 2: Audit OS & driver pitfalls
+doctor-rs doctor --json
 
----
-
-## Roadmap
-- [x] `doctor`: Linux/macOS power, Wi-Fi powersave, Intel `iwlwifi`, battery, `journald`, and kernel Wi-Fi error diagnostics
-- [x] `watch`: Built-in bounded JSONL black-box logger + outage attribution clues
-- [x] `mesh`: Multi-node ICMP + TCP reachability matrix
-- [ ] `doctor --fix`: Optional interactive / safe auto-remediation mode
-- [ ] IPv6 public reachability & DDNS drift checks
-- [ ] Pluggable webhook / email alerts on persistent outage
+# Step 3: Verify reachability to discovered peers
+doctor-rs mesh --auto --json
+```
 
 ## License
 

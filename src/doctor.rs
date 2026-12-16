@@ -88,30 +88,33 @@ fn check_default_gateway() -> CheckItem {
 }
 
 fn check_public_dns() -> CheckItem {
-    let (ok, ms) = ping_host("223.5.5.5");
-    if ok {
-        let lat = ms
-            .map(|v| format!("{:.2}ms", v))
-            .unwrap_or_else(|| "reachable".to_string());
-        CheckItem {
-            id: "net.wan".into(),
-            category: "network".into(),
-            title: "WAN Connectivity (223.5.5.5)".into(),
-            severity: Severity::Ok,
-            summary: format!("Internet uplink reachable ({})", lat),
-            evidence: None,
-            fix_hint: None,
+    let probes = ["1.1.1.1", "8.8.8.8", "223.5.5.5"];
+    for target in probes {
+        let (ok, ms) = ping_host(target);
+        if ok {
+            let lat = ms
+                .map(|v| format!("{:.2}ms", v))
+                .unwrap_or_else(|| "reachable".to_string());
+            return CheckItem {
+                id: "net.wan".into(),
+                category: "network".into(),
+                title: "WAN Connectivity".into(),
+                severity: Severity::Ok,
+                summary: format!("Internet uplink reachable via {} ({})", target, lat),
+                evidence: None,
+                fix_hint: None,
+            };
         }
-    } else {
-        CheckItem {
-            id: "net.wan".into(),
-            category: "network".into(),
-            title: "WAN Connectivity (223.5.5.5)".into(),
-            severity: Severity::Warn,
-            summary: "ICMP ping to 223.5.5.5 failed".into(),
-            evidence: None,
-            fix_hint: Some("Verify ISP uplink or ICMP firewall rules.".into()),
-        }
+    }
+
+    CheckItem {
+        id: "net.wan".into(),
+        category: "network".into(),
+        title: "WAN Connectivity".into(),
+        severity: Severity::Warn,
+        summary: "ICMP ping failed for all public probes (1.1.1.1, 8.8.8.8, 223.5.5.5)".into(),
+        evidence: None,
+        fix_hint: Some("Verify ISP uplink or ICMP firewall rules.".into()),
     }
 }
 
@@ -667,27 +670,24 @@ fn check_macos_battery() -> CheckItem {
 }
 
 fn check_macos_wireguard() -> CheckItem {
-    let has_utun = run_cmd("ifconfig", &[])
-        .map(|r| r.stdout.contains("10.66.0."))
-        .unwrap_or(false);
-
-    if has_utun {
+    let report = crate::discover::run_discover();
+    if !report.vpn_tunnels.is_empty() {
         CheckItem {
             id: "macos.vpn".into(),
             category: "network".into(),
-            title: "Private Mesh / VPN Tunnel".into(),
+            title: "Active VPN / Tunnel Interfaces".into(),
             severity: Severity::Ok,
-            summary: "Active private WireGuard subnet (10.66.0.x) detected".into(),
-            evidence: None,
+            summary: format!("Detected {} active tunnel interface(s)", report.vpn_tunnels.len()),
+            evidence: Some(report.vpn_tunnels.join("; ")),
             fix_hint: None,
         }
     } else {
         CheckItem {
             id: "macos.vpn".into(),
             category: "network".into(),
-            title: "Private Mesh / VPN Tunnel".into(),
+            title: "Active VPN / Tunnel Interfaces".into(),
             severity: Severity::Skip,
-            summary: "No 10.66.0.x tunnel interface currently active".into(),
+            summary: "No active VPN/tunnel interface detected".into(),
             evidence: None,
             fix_hint: None,
         }

@@ -1,4 +1,4 @@
-use crate::model::{DoctorReport, MeshReport, Severity, WatchEvent};
+use crate::model::{DiscoverReport, DoctorReport, MeshReport, Severity, WatchEvent};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -143,5 +143,68 @@ pub fn print_mesh_report(report: &MeshReport, as_json: bool) {
     println!(
         "Reachable: {}/{} peers",
         report.reachable, report.total
+    );
+}
+
+pub fn print_discover_report(report: &DiscoverReport, as_json: bool) {
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(report).unwrap_or_else(|_| "{}".to_string())
+        );
+        return;
+    }
+
+    println!(
+        "{BOLD}{CYAN}doctor-rs discover{RESET}  host={BOLD}{}{RESET}  os={}/{}  time={}",
+        report.hostname, report.os, report.arch, report.timestamp
+    );
+    println!("{}", "─".repeat(72));
+
+    println!(
+        "{BOLD}Default Gateway:{RESET} {}",
+        report.default_gateway.as_deref().unwrap_or("none")
+    );
+
+    println!("{BOLD}Interfaces ({}):{RESET}", report.interfaces.len());
+    for iface in &report.interfaces {
+        let tag = if iface.is_tunnel {
+            format!(" {CYAN}[tunnel]{RESET}")
+        } else {
+            String::new()
+        };
+        println!("  - {}{} : {}", iface.name, tag, iface.ips.join(", "));
+    }
+
+    println!("{BOLD}Local Proxies ({}):{RESET}", report.local_proxies.len());
+    if report.local_proxies.is_empty() {
+        println!("  {DIM}(none detected){RESET}");
+    } else {
+        for p in &report.local_proxies {
+            println!("  - {} ({})", p.endpoint, p.source);
+        }
+    }
+
+    println!("{BOLD}SSH Config Peers ({}):{RESET}", report.ssh_hosts.len());
+    if report.ssh_hosts.is_empty() {
+        println!("  {DIM}(none found in ~/.ssh/config){RESET}");
+    } else {
+        for h in &report.ssh_hosts {
+            let target = h.hostname.as_deref().unwrap_or(&h.alias);
+            let port = h.port.map(|p| format!(":{}", p)).unwrap_or_default();
+            println!("  - {} -> {}{}", h.alias, target, port);
+        }
+    }
+
+    println!("{BOLD}LAN Neighbors ({}):{RESET}", report.lan_neighbors.len());
+    if report.lan_neighbors.is_empty() {
+        println!("  {DIM}(none in ARP/neighbor table){RESET}");
+    } else {
+        println!("  {}", report.lan_neighbors.join(", "));
+    }
+
+    println!("{}", "─".repeat(72));
+    println!(
+        "{DIM}Tip: Run `doctor-rs mesh --auto` to probe discovered peers, or `doctor-rs discover --json` for AI agents.{RESET}"
     );
 }
